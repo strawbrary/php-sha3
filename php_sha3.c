@@ -49,7 +49,7 @@ ZEND_GET_MODULE(sha3)
 
 PHP_FUNCTION(sha3)
 {
-    long hashBitLength = 512;
+    long hashBitLength;
     int hashByteLength;
     char *data;
     int dataByteLength;
@@ -58,6 +58,10 @@ PHP_FUNCTION(sha3)
     if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|lb", &data, &dataByteLength, &hashBitLength, &rawOutput) == FAILURE) {
         return;
     }
+
+	if (hashBitLength == NULL) {
+		hashBitLength = 512;
+	}
     
     unsigned int capacity = hashBitLength * 2;
     unsigned int rate = SnP_width - capacity;
@@ -77,14 +81,21 @@ PHP_FUNCTION(sha3)
     Keccak_HashFinal(&hashInstance, hashVal);
 
     if (rawOutput) {
-        RETURN_STRINGL((char *)hashVal, hashByteLength, 1);
+#if ZEND_MODULE_API_NO >= 20151012
+   RETVAL_STRINGL((char *)hashVal, hashByteLength);
+#else
+    RETURN_STRINGL((char *)hashVal, hashByteLength, 1);
+#endif
     } else {
         char *hexDigest = safe_emalloc(hashByteLength, 2, 1);
 
         php_hash_bin2hex(hexDigest, hashVal, hashByteLength);
         hexDigest[2 * hashByteLength] = 0;
-
+#if ZEND_MODULE_API_NO >= 20151012
+        RETVAL_STRINGL(hexDigest, hashByteLength * 2);
+#else
         RETURN_STRINGL(hexDigest, hashByteLength * 2, 1);
+#endif
     }
 }
 /* https://github.com/strawbrary/php-sha3 */
