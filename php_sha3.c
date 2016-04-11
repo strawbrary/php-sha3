@@ -49,7 +49,7 @@ ZEND_GET_MODULE(sha3)
 
 PHP_FUNCTION(sha3)
 {
-    long hashBitLength = 512;
+    long hashBitLength;
     int hashByteLength;
     char *data;
     int dataByteLength;
@@ -58,6 +58,10 @@ PHP_FUNCTION(sha3)
     if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|lb", &data, &dataByteLength, &hashBitLength, &rawOutput) == FAILURE) {
         return;
     }
+
+	if (hashBitLength == NULL) {
+		hashBitLength = 512;
+	}
     
     unsigned int capacity = hashBitLength * 2;
     unsigned int rate = SnP_width - capacity;
