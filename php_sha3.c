@@ -10,6 +10,7 @@
 #define PHP_SHA3_NAME "sha3"
 #define PHP_SHA3_VERSION "0.2.0"
 #define PHP_SHA3_STANDARD_VERSION "FIPS 202"
+#define PHP_SHA3_MAX_HASH_BYTES (512 / 8)
 
 #if defined(PHP_VERSION_ID) && PHP_VERSION_ID >= 80000
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_MASK_EX(arginfo_sha3, 0, 1, MAY_BE_STRING|MAY_BE_FALSE)
@@ -107,6 +108,12 @@ PHP_FUNCTION(sha3)
 #else
     zend_bool rawOutput = 0;
 #endif
+    BitSequence hashVal[PHP_SHA3_MAX_HASH_BYTES];
+    Keccak_HashInstance hashInstance;
+    HashReturn ret;
+    const unsigned char *cursor;
+    size_t remaining;
+    const size_t maxChunkBytes = ((size_t)-1 / 8) & ~(size_t)7;
 
 #if ZEND_MODULE_API_NO >= 20151012
     if (zend_parse_parameters(ZEND_NUM_ARGS(), "s|lb", &data, &dataByteLength, &hashBitLength, &rawOutput) == FAILURE) {
@@ -121,9 +128,6 @@ PHP_FUNCTION(sha3)
         RETURN_FALSE;
     }
 #endif
-
-    Keccak_HashInstance hashInstance;
-    HashReturn ret;
 
     switch (hashBitLength) {
         case 224:
@@ -153,11 +157,16 @@ PHP_FUNCTION(sha3)
 #else
     hashByteLength = (int)(hashBitLength / 8);
 #endif
-    BitSequence hashVal[hashByteLength];
+#ifdef ZEND_ASSERT
+    ZEND_ASSERT((size_t)hashByteLength <= sizeof(hashVal));
+#endif
+    if ((size_t)hashByteLength > sizeof(hashVal)) {
+        zend_error(E_WARNING, "Unsupported sha3() output length");
+        RETURN_FALSE;
+    }
 
-    const unsigned char *cursor = (const unsigned char *)data;
-    size_t remaining = (size_t)dataByteLength;
-    const size_t maxChunkBytes = ((size_t)-1 / 8) & ~(size_t)7;
+    cursor = (const unsigned char *)data;
+    remaining = (size_t)dataByteLength;
     while (remaining > 0) {
         size_t chunk = remaining > maxChunkBytes ? maxChunkBytes : remaining;
         ret = Keccak_HashUpdate(&hashInstance, cursor, chunk * 8);
