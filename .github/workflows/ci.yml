@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unix:
+    name: ${{ matrix.os }} / PHP ${{ matrix.php }} (${{ matrix.ts }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        ts: [nts]
+        include:
+          - os: ubuntu-latest
+            php: '8.3'
+            ts: zts
+          - os: ubuntu-latest
+            php: '8.6'
+            ts: zts
+          - os: macos-latest
+            php: '8.6'
+            ts: nts
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+        env:
+          phpts: ${{ matrix.ts }}
+
+      - name: Build extension
+        run: |
+          phpize
+          CFLAGS="-g -O2 -Wall -Wextra -Werror=implicit-function-declaration" ./configure --enable-sha3
+          make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+
+      - name: Verify clean module load
+        run: |
+          EXT_PATH="$(pwd)/modules/sha3.so"
+          OUTPUT="$(php -n -d "extension=${EXT_PATH}" -r ";" 2>&1)"
+          if [ -n "${OUTPUT}" ]; then
+            echo "Unexpected module startup output: ${OUTPUT}"
+            exit 1
+          fi
+          php -n -d "extension=${EXT_PATH}" -m | grep -qx sha3
+
+      - name: Run test suite
+        env:
+          NO_INTERACTION: 1
+          REPORT_EXIT_STATUS: 1
+          TEST_PHP_ARGS: -q --show-diff
+        run: make test
