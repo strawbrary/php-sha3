@@ -1,0 +1,150 @@
+name: Release Windows DLLs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows DLL / PHP ${{ matrix.php }} (${{ matrix.ts }}-${{ matrix.arch }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.2', '8.3', '8.4', '8.5']
+        arch: [x64, x86]
+        ts: [nts, ts]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP SDK
+        id: setup-php-sdk
+        uses: php/setup-php-sdk@v0.12
+        with:
+          version: ${{ matrix.php }}
+          arch: ${{ matrix.arch }}
+          ts: ${{ matrix.ts }}
+
+      - name: Initialize MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch }}
+          toolset: ${{ steps.setup-php-sdk.outputs.toolset }}
+
+      - name: Build and test extension
+        shell: cmd
+        env:
+          NO_INTERACTION: 1
+          REPORT_EXIT_STATUS: 1
+          TEST_PHP_ARGS: -q --show-diff
+        run: |
+          call phpize || exit /b %errorlevel%
+          call configure --enable-sha3 --with-prefix="${{ steps.setup-php-sdk.outputs.prefix }}" || exit /b %errorlevel%
+          nmake || exit /b %errorlevel%
+          nmake test TESTS=tests || exit /b %errorlevel%
+
+      - name: Verify and package Windows DLL archive
+        shell: pwsh
+        run: |
+          $php = Join-Path '${{ steps.setup-php-sdk.outputs.prefix }}' 'php.exe'
+          if (-not (Test-Path -LiteralPath $php)) {
+            throw "Target php.exe not found at $php"
+          }
+          $dlls = @(Get-ChildItem -Path . -Recurse -Filter php_sha3.dll)
+          if ($dlls.Count -ne 1) {
+            throw "Expected exactly 1 php_sha3.dll, found $($dlls.Count)"
+          }
+          $dll = $dlls[0].FullName
+
+          $startup = & $php -n -d "extension=$dll" -r ";" 2>&1
+          if ($LASTEXITCODE -ne 0 -or $startup) {
+            throw "Unexpected module startup failure (exit $LASTEXITCODE): $startup"
+          }
+          $digest = & $php -n -d "extension=$dll" -r "echo sha3('', 256);"
+          if ($LASTEXITCODE -ne 0 -or $digest -ne "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a") {
+            throw "Unexpected SHA3-256 digest (exit $LASTEXITCODE): $digest"
+          }
+
+          $rawRef = $env:GITHUB_REF_NAME -replace '^v', ''
+          $tag = $rawRef -replace '[^A-Za-z0-9._-]', '-'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $extVersion = & $php -n -d "extension=$dll" -r "echo phpversion('sha3');"
+            if ($LASTEXITCODE -ne 0 -or $extVersion -ne $tag) {
+              throw "Extension version '$extVersion' does not match release tag '$tag' (update PHP_SHA3_VERSION in php_sha3.c)"
+            }
+          }
+
+          $info = (& $php -n -i) -join "`n"
+          if ($LASTEXITCODE -ne 0) {
+            throw "php -i failed with exit code $LASTEXITCODE"
+          }
+          if ($info -match '(?m)^PHP Extension Build => .*,VS17\r?$' -or $info -match '(?m)^Compiler => Visual C\+\+ 2022\r?$') {
+            $vs = 'vs17'
+          } elseif ($info -match '(?m)^PHP Extension Build => .*,VS16\r?$' -or $info -match '(?m)^Compiler => Visual C\+\+ 2019\r?$') {
+            $vs = 'vs16'
+          } else {
+            throw "Unable to determine Visual C++ toolset from php -i"
+          }
+
+          $name = "php_sha3-$tag-${{ matrix.php }}-${{ matrix.ts }}-$vs-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path "stage", "dist" | Out-Null
+          Copy-Item -Path $dll, "LICENSE", "readme.md" -Destination "stage"
+          Compress-Archive -Path "stage/*" -DestinationPath "dist/$name.zip" -Force
+
+      - name: Upload archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dll-${{ matrix.php }}-${{ matrix.ts }}-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release assets
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all Windows DLL archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-dll-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          ZIP_COUNT="$(find . -maxdepth 1 -name '*.zip' | wc -l)"
+          if [ "${ZIP_COUNT}" -ne 20 ]; then
+            echo "Expected 20 Windows DLL archives, found ${ZIP_COUNT}" >&2
+            exit 1
+          fi
+          sha256sum *.zip > SHA256SUMS.txt
+
+      - name: Attach assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if VIEW_ERR="$(gh release view "${GITHUB_REF_NAME}" 2>&1 >/dev/null)"; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.zip dist/SHA256SUMS.txt --clobber
+          elif printf '%s' "${VIEW_ERR}" | grep -qi 'release not found'; then
+            gh release create "${GITHUB_REF_NAME}" dist/*.zip dist/SHA256SUMS.txt --verify-tag --generate-notes
+          else
+            printf '%s\n' "${VIEW_ERR}" >&2
+            exit 1
+          fi
