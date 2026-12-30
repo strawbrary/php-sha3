@@ -177,18 +177,21 @@ PHP_FUNCTION(sha3)
 
     if (rawOutput) {
 #if ZEND_MODULE_API_NO >= 20151012
-        RETVAL_STRINGL((char *)hashVal, hashByteLength);
+        RETURN_STRINGL((char *)hashVal, hashByteLength);
 #else
         RETURN_STRINGL((char *)hashVal, hashByteLength, 1);
 #endif
     } else {
+#if ZEND_MODULE_API_NO >= 20151012
+        zend_string *hexDigest = zend_string_alloc(hashByteLength * 2, 0);
+
+        php_sha3_bin2hex(ZSTR_VAL(hexDigest), hashVal, hashByteLength);
+        RETURN_NEW_STR(hexDigest);
+#else
         char *hexDigest = safe_emalloc((size_t)hashByteLength, 2, 1);
 
         php_sha3_bin2hex(hexDigest, hashVal, (size_t)hashByteLength);
-#if ZEND_MODULE_API_NO >= 20151012
-        RETVAL_STRINGL(hexDigest, hashByteLength * 2);
-#else
-        RETURN_STRINGL(hexDigest, hashByteLength * 2, 1);
+        RETURN_STRINGL(hexDigest, hashByteLength * 2, 0);
 #endif
     }
 }
