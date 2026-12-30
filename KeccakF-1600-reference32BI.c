@@ -25,16 +25,16 @@ typedef unsigned int UINT32;
 //typedef unsigned long       UINT32;
 
 #define nrRounds 24
-UINT32 KeccakRoundConstants[nrRounds][2];
+static UINT32 KeccakRoundConstants[nrRounds][2];
 #define nrLanes 25
-unsigned int KeccakRhoOffsets[nrLanes];
+static unsigned int KeccakRhoOffsets[nrLanes];
 
 /* ---------------------------------------------------------------- */
 
-void toBitInterleaving(UINT32 low, UINT32 high, UINT32 *even, UINT32 *odd);
-void fromBitInterleaving(UINT32 even, UINT32 odd, UINT32 *low, UINT32 *high);
+static void toBitInterleaving(UINT32 low, UINT32 high, UINT32 *even, UINT32 *odd);
+static void fromBitInterleaving(UINT32 even, UINT32 odd, UINT32 *low, UINT32 *high);
 
-void toBitInterleaving(UINT32 low, UINT32 high, UINT32 *even, UINT32 *odd)
+static void toBitInterleaving(UINT32 low, UINT32 high, UINT32 *even, UINT32 *odd)
 {
     unsigned int i;
 
@@ -53,7 +53,7 @@ void toBitInterleaving(UINT32 low, UINT32 high, UINT32 *even, UINT32 *odd)
     }
 }
 
-void fromBitInterleaving(UINT32 even, UINT32 odd, UINT32 *low, UINT32 *high)
+static void fromBitInterleaving(UINT32 even, UINT32 odd, UINT32 *low, UINT32 *high)
 {
     unsigned int i;
 
@@ -74,17 +74,17 @@ void fromBitInterleaving(UINT32 even, UINT32 odd, UINT32 *low, UINT32 *high)
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_InitializeRoundConstants();
-void KeccakF1600_InitializeRhoOffsets();
-int LFSR86540(UINT8 *LFSR);
+static void KeccakF1600_InitializeRoundConstants(void);
+static void KeccakF1600_InitializeRhoOffsets(void);
+static int LFSR86540(UINT8 *LFSR);
 
-void KeccakF1600_Initialize()
+void KeccakF1600_Initialize(void)
 {
     KeccakF1600_InitializeRoundConstants();
     KeccakF1600_InitializeRhoOffsets();
 }
 
-void KeccakF1600_InitializeRoundConstants()
+static void KeccakF1600_InitializeRoundConstants(void)
 {
     UINT8 LFSRstate = 0x01;
     unsigned int i, j, bitPosition;
@@ -105,7 +105,7 @@ void KeccakF1600_InitializeRoundConstants()
     }
 }
 
-void KeccakF1600_InitializeRhoOffsets()
+static void KeccakF1600_InitializeRhoOffsets(void)
 {
     unsigned int x, y, t, newX, newY;
 
@@ -121,7 +121,7 @@ void KeccakF1600_InitializeRhoOffsets()
     }
 }
 
-int LFSR86540(UINT8 *LFSR)
+static int LFSR86540(UINT8 *LFSR)
 {
     int result = ((*LFSR) & 0x01) != 0;
     if (((*LFSR) & 0x80) != 0)
@@ -141,7 +141,7 @@ void KeccakF1600_StateInitialize(void *state)
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_StateXORBytesInLane(void *state, unsigned int lanePosition, const unsigned char *data, unsigned int offset, unsigned int length)
+static void KeccakF1600_StateXORBytesInLane(void *state, unsigned int lanePosition, const unsigned char *data, unsigned int offset, unsigned int length)
 {
     if ((lanePosition < 25) && (offset < 8) && (offset+length <= 8)) {
         UINT8 laneAsBytes[8];
@@ -186,9 +186,9 @@ void KeccakF1600_StateXORBytes(void *state, const unsigned char *data, unsigned 
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_StateExtractBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length);
+static void KeccakF1600_StateExtractBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length);
 
-void KeccakF1600_StateOverwriteBytesInLane(void *state, unsigned int lanePosition, const unsigned char *data, unsigned int offset, unsigned int length)
+static void KeccakF1600_StateOverwriteBytesInLane(void *state, unsigned int lanePosition, const unsigned char *data, unsigned int offset, unsigned int length)
 {
     if ((lanePosition < 25) && (offset < 8) && (offset+length <= 8)) {
         UINT8 laneAsBytes[8];
@@ -271,31 +271,30 @@ void KeccakF1600_StateComplementBit(void *state, unsigned int position)
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_PermutationOnWords(UINT32 *state);
-void theta(UINT32 *A);
-void rho(UINT32 *A);
-void pi(UINT32 *A);
-void chi(UINT32 *A);
-void iota(UINT32 *A, unsigned int indexRound);
-void KeccakF1600_StateExtractBytes(const void *state, unsigned char *data, unsigned int offset, unsigned int length);
+static void KeccakF1600_PermutationOnWords(UINT32 *state);
+static void theta(UINT32 *A);
+static void rho(UINT32 *A);
+static void pi(UINT32 *A);
+static void chi(UINT32 *A);
+static void iota(UINT32 *A, unsigned int indexRound);
 
 void KeccakF1600_StatePermute(void *state)
 {
     UINT32 *stateAsHalfLanes = (UINT32*)state;
-    {
+    if (intermediateValueFile) {
         UINT8 stateAsBytes[KeccakF_width/8];
         KeccakF1600_StateExtractBytes(state, stateAsBytes, 0, KeccakF_width/8);
         displayStateAsBytes(1, "Input of permutation", stateAsBytes);
     }
     KeccakF1600_PermutationOnWords(stateAsHalfLanes);
-    {
+    if (intermediateValueFile) {
         UINT8 stateAsBytes[KeccakF_width/8];
         KeccakF1600_StateExtractBytes(state, stateAsBytes, 0, KeccakF_width/8);
         displayStateAsBytes(1, "State after permutation", stateAsBytes);
     }
 }
 
-void KeccakF1600_PermutationOnWords(UINT32 *state)
+static void KeccakF1600_PermutationOnWords(UINT32 *state)
 {
     unsigned int i;
 
@@ -321,10 +320,10 @@ void KeccakF1600_PermutationOnWords(UINT32 *state)
     }
 }
 
-#define index(x, y,z) ((((x)%5)+5*((y)%5))*2 + z)
+#define idx(x, y, z) ((((x)%5)+5*((y)%5))*2 + z)
 #define ROL32(a, offset) ((offset != 0) ? ((((UINT32)a) << offset) ^ (((UINT32)a) >> (32-offset))) : a)
 
-void ROL64(UINT32 inEven, UINT32 inOdd, UINT32 *outEven, UINT32 *outOdd, unsigned int offset)
+static void ROL64(UINT32 inEven, UINT32 inOdd, UINT32 *outEven, UINT32 *outOdd, unsigned int offset)
 {
     if ((offset % 2) == 0) {
         *outEven = ROL32(inEven, offset/2);
@@ -336,7 +335,7 @@ void ROL64(UINT32 inEven, UINT32 inOdd, UINT32 *outEven, UINT32 *outOdd, unsigne
     }
 }
 
-void theta(UINT32 *A)
+static void theta(UINT32 *A)
 {
     unsigned int x, y, z;
     UINT32 C[5][2], D[5][2];
@@ -345,7 +344,7 @@ void theta(UINT32 *A)
         for(z=0; z<2; z++) {
             C[x][z] = 0;
             for(y=0; y<5; y++)
-                C[x][z] ^= A[index(x, y, z)];
+                C[x][z] ^= A[idx(x, y, z)];
         }
     }
     for(x=0; x<5; x++) {
@@ -356,29 +355,29 @@ void theta(UINT32 *A)
     for(x=0; x<5; x++)
         for(y=0; y<5; y++)
             for(z=0; z<2; z++)
-                A[index(x, y, z)] ^= D[x][z];
+                A[idx(x, y, z)] ^= D[x][z];
 }
 
-void rho(UINT32 *A)
+static void rho(UINT32 *A)
 {
     unsigned int x, y;
 
     for(x=0; x<5; x++) for(y=0; y<5; y++)
-        ROL64(A[index(x, y, 0)], A[index(x, y, 1)], &(A[index(x, y, 0)]), &(A[index(x, y, 1)]), KeccakRhoOffsets[5*y+x]);
+        ROL64(A[idx(x, y, 0)], A[idx(x, y, 1)], &(A[idx(x, y, 0)]), &(A[idx(x, y, 1)]), KeccakRhoOffsets[5*y+x]);
 }
 
-void pi(UINT32 *A)
+static void pi(UINT32 *A)
 {
     unsigned int x, y, z;
     UINT32 tempA[50];
 
     for(x=0; x<5; x++) for(y=0; y<5; y++) for(z=0; z<2; z++)
-        tempA[index(x, y, z)] = A[index(x, y, z)];
+        tempA[idx(x, y, z)] = A[idx(x, y, z)];
     for(x=0; x<5; x++) for(y=0; y<5; y++) for(z=0; z<2; z++)
-        A[index(0*x+1*y, 2*x+3*y, z)] = tempA[index(x, y, z)];
+        A[idx(0*x+1*y, 2*x+3*y, z)] = tempA[idx(x, y, z)];
 }
 
-void chi(UINT32 *A)
+static void chi(UINT32 *A)
 {
     unsigned int x, y, z;
     UINT32 C[5][2];
@@ -386,22 +385,22 @@ void chi(UINT32 *A)
     for(y=0; y<5; y++) {
         for(x=0; x<5; x++)
             for(z=0; z<2; z++)
-                C[x][z] = A[index(x, y, z)] ^ ((~A[index(x+1, y, z)]) & A[index(x+2, y, z)]);
+                C[x][z] = A[idx(x, y, z)] ^ ((~A[idx(x+1, y, z)]) & A[idx(x+2, y, z)]);
         for(x=0; x<5; x++)
             for(z=0; z<2; z++)
-                A[index(x, y, z)] = C[x][z];
+                A[idx(x, y, z)] = C[x][z];
     }
 }
 
-void iota(UINT32 *A, unsigned int indexRound)
+static void iota(UINT32 *A, unsigned int indexRound)
 {
-    A[index(0, 0, 0)] ^= KeccakRoundConstants[indexRound][0];
-    A[index(0, 0, 1)] ^= KeccakRoundConstants[indexRound][1];
+    A[idx(0, 0, 0)] ^= KeccakRoundConstants[indexRound][0];
+    A[idx(0, 0, 1)] ^= KeccakRoundConstants[indexRound][1];
 }
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_StateExtractBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length)
+static void KeccakF1600_StateExtractBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length)
 {
     if ((lanePosition < 25) && (offset < 8) && (offset+length <= 8)) {
         UINT32 *stateAsHalfLanes = (UINT32*)state;
@@ -440,7 +439,7 @@ void KeccakF1600_StateExtractBytes(const void *state, unsigned char *data, unsig
 
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_StateExtractAndXORBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length)
+static void KeccakF1600_StateExtractAndXORBytesInLane(const void *state, unsigned int lanePosition, unsigned char *data, unsigned int offset, unsigned int length)
 {
     if ((lanePosition < 25) && (offset < 8) && (offset+length <= 8)) {
         UINT8 laneAsBytes[8];

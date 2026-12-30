@@ -14,7 +14,6 @@ http://creativecommons.org/publicdomain/zero/1.0/
 */
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "brg_endian.h"
 #include "displayIntermediateValues.h"
@@ -23,8 +22,13 @@ typedef unsigned char UINT8;
 typedef unsigned long long UINT64;
 typedef UINT64 tKeccakLane;
 
+typedef char KeccakF1600_lane_size_check[(sizeof(tKeccakLane) == 8) ? 1 : -1];
+
 #define nrRounds 24
-tKeccakLane KeccakRoundConstants[nrRounds] = {
+#if (nrRounds % 2) != 0
+#error "KeccakF1600OnWords assumes an even nrRounds"
+#endif
+static const tKeccakLane KeccakRoundConstants[nrRounds] = {
     0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL, 0x8000000080008000ULL,
     0x000000000000808bULL, 0x0000000080000001ULL, 0x8000000080008081ULL, 0x8000000000008009ULL,
     0x000000000000008aULL, 0x0000000000000088ULL, 0x0000000080008009ULL, 0x000000008000000aULL,
@@ -33,7 +37,7 @@ tKeccakLane KeccakRoundConstants[nrRounds] = {
     0x8000000080008081ULL, 0x8000000000008080ULL, 0x0000000080000001ULL, 0x8000000080008008ULL
 };
 #define nrLanes 25
-unsigned int KeccakRhoOffsets[nrLanes] = {
+static const unsigned int KeccakRhoOffsets[nrLanes] = {
      0,  1, 62, 28, 27,
     36, 44,  6, 55, 20,
      3, 10, 43, 25, 39,
@@ -41,64 +45,11 @@ unsigned int KeccakRhoOffsets[nrLanes] = {
     18,  2, 61, 56, 14
 };
 
-extern FILE *intermediateValueFile;
-
 /* ---------------------------------------------------------------- */
 
-void KeccakF1600_InitializeRoundConstants();
-void KeccakF1600_InitializeRhoOffsets();
-int LFSR86540(UINT8 *LFSR);
-
-void KeccakF1600_Initialize()
+void KeccakF1600_Initialize(void)
 {
-    if (sizeof(tKeccakLane) != 8) {
-        printf("tKeccakLane should be 64-bit wide\n");
-        abort();
-    }
-}
-
-void KeccakF1600_InitializeRoundConstants()
-{
-    UINT8 LFSRstate = 0x01;
-    unsigned int i, j, bitPosition;
-
-    for(i=0; i<nrRounds; i++) {
-        KeccakRoundConstants[i] = 0;
-        for(j=0; j<7; j++) {
-            bitPosition = (1<<j)-1; //2^j-1
-            if (LFSR86540(&LFSRstate))
-                KeccakRoundConstants[i] ^= (tKeccakLane)1<<bitPosition;
-        }
-    }
-}
-
-#define index(x, y) (((x)%5)+5*((y)%5))
-
-void KeccakF1600_InitializeRhoOffsets()
-{
-    unsigned int x, y, t, newX, newY;
-
-    KeccakRhoOffsets[index(0, 0)] = 0;
-    x = 1;
-    y = 0;
-    for(t=0; t<24; t++) {
-        KeccakRhoOffsets[index(x, y)] = ((t+1)*(t+2)/2) % 64;
-        newX = (0*x+1*y) % 5;
-        newY = (2*x+3*y) % 5;
-        x = newX;
-        y = newY;
-    }
-}
-
-int LFSR86540(UINT8 *LFSR)
-{
-    int result = ((*LFSR) & 0x01) != 0;
-    if (((*LFSR) & 0x80) != 0)
-        // Primitive polynomial over GF(2): x^8+x^6+x^5+x^4+1
-        (*LFSR) = ((*LFSR) << 1) ^ 0x71;
-    else
-        (*LFSR) <<= 1;
-    return result;
+    /* Tables are precomputed and the lane width is checked at compile time. */
 }
 
 /* ---------------------------------------------------------------- */
@@ -115,7 +66,7 @@ void KeccakF1600_StateXORBytes(void *state, const unsigned char *data, unsigned 
     unsigned char *dst = (unsigned char *)state + offset;
     unsigned int i = 0;
 
-    for (; i + 8 <= length; i += 8) {
+    for (; length - i >= sizeof(tKeccakLane); i += (unsigned int)sizeof(tKeccakLane)) {
         tKeccakLane s, d;
         memcpy(&s, dst + i, sizeof(s));
         memcpy(&d, data + i, sizeof(d));
@@ -154,15 +105,11 @@ void KeccakF1600_StateComplementBit(void *state, unsigned int position)
 
 /* ---------------------------------------------------------------- */
 
-void fromBytesToWords(tKeccakLane *stateAsWords, const unsigned char *state);
-void fromWordsToBytes(unsigned char *state, const tKeccakLane *stateAsWords);
-void KeccakF1600OnWords(tKeccakLane *state);
-void KeccakF1600Round(tKeccakLane *state, unsigned int indexRound);
-void theta(tKeccakLane *A);
-void rho(tKeccakLane *A);
-void K_pi(tKeccakLane *A);
-void chi(tKeccakLane *A);
-void iota(tKeccakLane *A, unsigned int indexRound);
+#if (PLATFORM_BYTE_ORDER != IS_LITTLE_ENDIAN)
+static void fromBytesToWords(tKeccakLane *stateAsWords, const unsigned char *state);
+static void fromWordsToBytes(unsigned char *state, const tKeccakLane *stateAsWords);
+#endif
+static void KeccakF1600OnWords(tKeccakLane *state);
 
 void KeccakF1600_StatePermute(void *state)
 {
@@ -183,7 +130,8 @@ void KeccakF1600_StatePermute(void *state)
         displayStateAsBytes(1, "State after permutation", (const unsigned char *)state);
 }
 
-void fromBytesToWords(tKeccakLane *stateAsWords, const unsigned char *state)
+#if (PLATFORM_BYTE_ORDER != IS_LITTLE_ENDIAN)
+static void fromBytesToWords(tKeccakLane *stateAsWords, const unsigned char *state)
 {
     unsigned int i, j;
 
@@ -194,7 +142,7 @@ void fromBytesToWords(tKeccakLane *stateAsWords, const unsigned char *state)
     }
 }
 
-void fromWordsToBytes(unsigned char *state, const tKeccakLane *stateAsWords)
+static void fromWordsToBytes(unsigned char *state, const tKeccakLane *stateAsWords)
 {
     unsigned int i, j;
 
@@ -202,10 +150,32 @@ void fromWordsToBytes(unsigned char *state, const tKeccakLane *stateAsWords)
         for(j=0; j<(64/8); j++)
             state[i*(64/8)+j] = (stateAsWords[i] >> (8*j)) & 0xFF;
 }
+#endif
 
 #define ROL64_CONST(a, offset) ((((tKeccakLane)(a)) << (offset)) | (((tKeccakLane)(a)) >> (64 - (offset))))
 
-static void KeccakF1600OnWordsFast(tKeccakLane *state)
+/* Dump the full state held in the X-prefixed lane variables after round indexRound.
+ * Gated by KeccakReference (like KeccakSponge.c and SnP-FBWL-default.c) so production
+ * builds do not pay for mid-loop branches, stack spills, or stack-protector overhead. */
+#ifdef KeccakReference
+#define KeccakTraceRound(indexRound, X) \
+    do { \
+        if (intermediateValueFile) { \
+            tKeccakLane traceLanes[nrLanes]; \
+            traceLanes[ 0] = X##ba; traceLanes[ 1] = X##be; traceLanes[ 2] = X##bi; traceLanes[ 3] = X##bo; traceLanes[ 4] = X##bu; \
+            traceLanes[ 5] = X##ga; traceLanes[ 6] = X##ge; traceLanes[ 7] = X##gi; traceLanes[ 8] = X##go; traceLanes[ 9] = X##gu; \
+            traceLanes[10] = X##ka; traceLanes[11] = X##ke; traceLanes[12] = X##ki; traceLanes[13] = X##ko; traceLanes[14] = X##ku; \
+            traceLanes[15] = X##ma; traceLanes[16] = X##me; traceLanes[17] = X##mi; traceLanes[18] = X##mo; traceLanes[19] = X##mu; \
+            traceLanes[20] = X##sa; traceLanes[21] = X##se; traceLanes[22] = X##si; traceLanes[23] = X##so; traceLanes[24] = X##su; \
+            displayRoundNumber(3, (indexRound)); \
+            displayStateAsLanes(3, "After round (theta, rho, pi, chi, iota)", traceLanes); \
+        } \
+    } while (0)
+#else
+#define KeccakTraceRound(indexRound, X) ((void)0)
+#endif
+
+static void KeccakF1600OnWords(tKeccakLane *state)
 {
     tKeccakLane Aba, Abe, Abi, Abo, Abu;
     tKeccakLane Aga, Age, Agi, Ago, Agu;
@@ -220,6 +190,9 @@ static void KeccakF1600OnWordsFast(tKeccakLane *state)
     tKeccakLane Ema, Eme, Emi, Emo, Emu;
     tKeccakLane Esa, Ese, Esi, Eso, Esu;
     unsigned int round;
+
+    if (intermediateValueFile)
+        displayStateAsLanes(3, "Same, with lanes as 64-bit words", state);
 
     Aba = state[ 0]; Abe = state[ 1]; Abi = state[ 2]; Abo = state[ 3]; Abu = state[ 4];
     Aga = state[ 5]; Age = state[ 6]; Agi = state[ 7]; Ago = state[ 8]; Agu = state[ 9];
@@ -296,6 +269,8 @@ static void KeccakF1600OnWordsFast(tKeccakLane *state)
         Eso = BCo ^ ((~BCu) & BCa);
         Esu = BCu ^ ((~BCa) & BCe);
 
+        KeccakTraceRound(round, E);
+
         /* Round (round + 1): E -> A */
         BCa = Eba ^ Ega ^ Eka ^ Ema ^ Esa;
         BCe = Ebe ^ Ege ^ Eke ^ Eme ^ Ese;
@@ -363,6 +338,8 @@ static void KeccakF1600OnWordsFast(tKeccakLane *state)
         Asi = BCi ^ ((~BCo) & BCu);
         Aso = BCo ^ ((~BCu) & BCa);
         Asu = BCu ^ ((~BCa) & BCe);
+
+        KeccakTraceRound(round + 1, A);
     }
 
     state[ 0] = Aba; state[ 1] = Abe; state[ 2] = Abi; state[ 3] = Abo; state[ 4] = Abu;
@@ -370,97 +347,6 @@ static void KeccakF1600OnWordsFast(tKeccakLane *state)
     state[10] = Aka; state[11] = Ake; state[12] = Aki; state[13] = Ako; state[14] = Aku;
     state[15] = Ama; state[16] = Ame; state[17] = Ami; state[18] = Amo; state[19] = Amu;
     state[20] = Asa; state[21] = Ase; state[22] = Asi; state[23] = Aso; state[24] = Asu;
-}
-
-void KeccakF1600OnWords(tKeccakLane *state)
-{
-    unsigned int i;
-
-    if (!intermediateValueFile) {
-        KeccakF1600OnWordsFast(state);
-        return;
-    }
-
-    displayStateAsLanes(3, "Same, with lanes as 64-bit words", state);
-
-    for(i=0; i<nrRounds; i++)
-        KeccakF1600Round(state, i);
-}
-
-void KeccakF1600Round(tKeccakLane *state, unsigned int indexRound)
-{
-    displayRoundNumber(3, indexRound);
-
-    theta(state);
-    displayStateAsLanes(3, "After theta", state);
-
-    rho(state);
-    displayStateAsLanes(3, "After rho", state);
-
-    K_pi(state);
-    displayStateAsLanes(3, "After pi", state);
-
-    chi(state);
-    displayStateAsLanes(3, "After chi", state);
-
-    iota(state, indexRound);
-    displayStateAsLanes(3, "After iota", state);
-}
-
-#define ROL64(a, offset) ((offset != 0) ? ((((tKeccakLane)a) << offset) ^ (((tKeccakLane)a) >> (64-offset))) : a)
-
-void theta(tKeccakLane *A)
-{
-    unsigned int x, y;
-    tKeccakLane C[5], D[5];
-
-    for(x=0; x<5; x++) {
-        C[x] = 0;
-        for(y=0; y<5; y++)
-            C[x] ^= A[index(x, y)];
-    }
-    for(x=0; x<5; x++)
-        D[x] = ROL64(C[(x+1)%5], 1) ^ C[(x+4)%5];
-    for(x=0; x<5; x++)
-        for(y=0; y<5; y++)
-            A[index(x, y)] ^= D[x];
-}
-
-void rho(tKeccakLane *A)
-{
-    unsigned int x, y;
-
-    for(x=0; x<5; x++) for(y=0; y<5; y++)
-        A[index(x, y)] = ROL64(A[index(x, y)], KeccakRhoOffsets[index(x, y)]);
-}
-
-void K_pi(tKeccakLane *A)
-{
-    unsigned int x, y;
-    tKeccakLane tempA[25];
-
-    for(x=0; x<5; x++) for(y=0; y<5; y++)
-        tempA[index(x, y)] = A[index(x, y)];
-    for(x=0; x<5; x++) for(y=0; y<5; y++)
-        A[index(0*x+1*y, 2*x+3*y)] = tempA[index(x, y)];
-}
-
-void chi(tKeccakLane *A)
-{
-    unsigned int x, y;
-    tKeccakLane C[5];
-
-    for(y=0; y<5; y++) {
-        for(x=0; x<5; x++)
-            C[x] = A[index(x, y)] ^ ((~A[index(x+1, y)]) & A[index(x+2, y)]);
-        for(x=0; x<5; x++)
-            A[index(x, y)] = C[x];
-    }
-}
-
-void iota(tKeccakLane *A, unsigned int indexRound)
-{
-    A[index(0, 0)] ^= KeccakRoundConstants[indexRound];
 }
 
 /* ---------------------------------------------------------------- */
@@ -477,7 +363,7 @@ void KeccakF1600_StateExtractAndXORBytes(const void *state, unsigned char *data,
     const unsigned char *src = (const unsigned char *)state + offset;
     unsigned int i = 0;
 
-    for (; i + 8 <= length; i += 8) {
+    for (; length - i >= sizeof(tKeccakLane); i += (unsigned int)sizeof(tKeccakLane)) {
         tKeccakLane s, d;
         memcpy(&s, src + i, sizeof(s));
         memcpy(&d, data + i, sizeof(d));
@@ -509,7 +395,7 @@ void displayRhoOffsets(FILE *f)
 
     for(y=0; y<5; y++) for(x=0; x<5; x++) {
         fprintf(f, "RhoOffset[%i][%i] = ", x, y);
-        fprintf(f, "%2i", KeccakRhoOffsets[index(x, y)]);
+        fprintf(f, "%2i", KeccakRhoOffsets[x + 5 * y]);
         fprintf(f, "\n");
     }
     fprintf(f, "\n");

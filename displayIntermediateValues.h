@@ -19,6 +19,8 @@ http://creativecommons.org/publicdomain/zero/1.0/
 #include <stdio.h>
 #include "SnP-interface.h"
 
+extern FILE *intermediateValueFile;
+
 void displaySetIntermediateValueFile(FILE *f);
 void displaySetLevel(int level);
 void displayBytes(int level, const char *text, const unsigned char *bytes, unsigned int size);
