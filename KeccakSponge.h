@@ -39,7 +39,7 @@ http://creativecommons.org/publicdomain/zero/1.0/
   * the position of input/output bytes in the state and the phase
   * (absorbing or squeezing).
   */
-ALIGN typedef struct Keccak_SpongeInstanceStruct {
+typedef struct ALIGN Keccak_SpongeInstanceStruct {
     /** The state processed by the permutation. */
     ALIGN unsigned char state[SnP_stateSizeInBytes];
     /** The value of the rate in bits.*/
